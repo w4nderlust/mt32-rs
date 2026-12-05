@@ -20,6 +20,7 @@ pub mod analog;
 pub mod demo;
 pub mod display;
 pub mod engine;
+pub mod factory;
 pub mod jitter;
 pub mod la32;
 pub mod layout;

@@ -149,6 +149,7 @@ pub enum Touched {
 }
 
 /// The module's RAM, with the limit tables its control ROM imposes.
+#[derive(Clone)]
 pub struct Memory {
     patch_temp: [u8; 9 * PATCH_TEMP],
     rhythm_temp: [u8; 85 * RHYTHM_TEMP],
@@ -167,6 +168,66 @@ pub struct Memory {
 }
 
 impl Memory {
+    /// Size of the v1.07 compact model's initialized memory snapshot.
+    pub(crate) const FACTORY_BYTES: usize = 9 * PATCH_TEMP
+        + 85 * RHYTHM_TEMP
+        + 8 * TIMBRE
+        + 128 * PATCH
+        + 256 * PADDED_TIMBRE
+        + SYSTEM
+        + 16
+        + 4
+        + SYSTEM
+        + PADDED_TIMBRE;
+
+    pub(crate) fn append_factory(&self, out: &mut Vec<u8>) {
+        for data in [
+            &self.patch_temp[..],
+            &self.rhythm_temp[..],
+            &self.timbre_temp[..],
+            &self.patches[..],
+            &self.timbres[..],
+            &self.system[..],
+            &self.max_patch[..],
+            &self.max_rhythm[..],
+            &self.max_system[..],
+            &self.max_padded_timbre[..],
+        ] {
+            out.extend_from_slice(data);
+        }
+    }
+
+    /// The compact model verifies its exact snapshot digest before reading this.
+    pub(crate) fn from_factory(mut bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != Self::FACTORY_BYTES {
+            return None;
+        }
+        fn take<'a>(bytes: &mut &'a [u8], count: usize) -> &'a [u8] {
+            let (field, rest) = bytes.split_at(count);
+            *bytes = rest;
+            field
+        }
+        fn field<const N: usize>(bytes: &mut &[u8]) -> [u8; N] {
+            take(bytes, N).try_into().expect("length already checked")
+        }
+        Some(Self {
+            patch_temp: field(&mut bytes),
+            rhythm_temp: field(&mut bytes),
+            timbre_temp: field(&mut bytes),
+            patches: field(&mut bytes),
+            timbres: take(&mut bytes, 256 * PADDED_TIMBRE)
+                .to_vec()
+                .into_boxed_slice()
+                .try_into()
+                .ok()?,
+            system: field(&mut bytes),
+            max_patch: field(&mut bytes),
+            max_rhythm: field(&mut bytes),
+            max_system: field(&mut bytes),
+            max_padded_timbre: field(&mut bytes),
+        })
+    }
+
     /// The state a unit with this control ROM powers on in.
     pub fn power_on(control_image: &[u8], layout: &Layout) -> Result<Memory, String> {
         let control = control_image

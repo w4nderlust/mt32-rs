@@ -75,13 +75,25 @@ impl Display {
             let at = usize::from(at);
             control[at..at + LCD_TEXT_SIZE].try_into().unwrap()
         };
+        Self::from_messages(
+            layout,
+            line(layout.startup_message),
+            line(layout.sysex_error_message),
+        )
+    }
+
+    pub(crate) fn from_messages(
+        layout: &Layout,
+        startup: [u8; LCD_TEXT_SIZE],
+        error: [u8; LCD_TEXT_SIZE],
+    ) -> Self {
         Display {
             old_compatible: layout.quirks.old_mt32_display_features,
             custom_priority_quirk: layout.quirks.display_custom_message_priority,
-            error: line(layout.sysex_error_message),
+            error,
             // The banner stands in the buffer from the start; a reset
             // builds a whole new display, so it is never needed again.
-            buffer: line(layout.startup_message),
+            buffer: startup,
             custom: [b' '; LCD_TEXT_SIZE],
             mode: Mode::Startup,
             last_led: false,

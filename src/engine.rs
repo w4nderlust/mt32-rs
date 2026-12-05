@@ -17,6 +17,8 @@
 //! re-aims the running one, and zero time with zero level switches the
 //! chip out.
 
+use std::sync::Arc;
+
 use crate::analog::{Analog, AnalogMode, Streams};
 use crate::display::Display;
 use crate::jitter::Jitter;
@@ -59,13 +61,13 @@ const MAX_SAMPLES_PER_RUN: usize = 4096;
 pub struct Engine {
     quirks: Quirks,
     layout: Layout,
-    /// The control image, kept whole: reset re-powers memory from it.
-    control: Vec<u8>,
+    /// The power-on memory and parameter limits used by reset.
+    factory_memory: Arc<Memory>,
     tables: Tables,
     jitter: Jitter,
     memory: Memory,
-    pcm: Vec<i16>,
-    waves: Vec<Wave>,
+    pcm: Arc<[i16]>,
+    waves: Arc<[Wave]>,
     display: Display,
     parts: Vec<Part>,
     partials: Vec<Partial>,
@@ -128,13 +130,31 @@ impl Engine {
         let pcm = crate::pcm::decode(pcm_image);
         let waves = crate::pcm::waves(control_image, &layout, pcm.len())?;
         let display = Display::power_on(control_image, &layout);
+        Ok(Self::from_factory_state(
+            layout,
+            Arc::new(memory),
+            pcm.into(),
+            waves.into(),
+            display,
+            mode,
+        ))
+    }
+
+    pub(crate) fn from_factory_state(
+        layout: Layout,
+        factory_memory: Arc<Memory>,
+        pcm: Arc<[i16]>,
+        waves: Arc<[Wave]>,
+        display: Display,
+        mode: AnalogMode,
+    ) -> Self {
         let mut engine = Engine {
             quirks: layout.quirks,
             layout,
-            control: control_image.to_vec(),
+            memory: (*factory_memory).clone(),
+            factory_memory,
             tables: Tables::new(),
             jitter: Jitter::new(),
-            memory,
             pcm,
             waves,
             display,
@@ -173,7 +193,7 @@ impl Engine {
         // The 440 Hz bug: the reset routine zeroes the delta the power-on
         // master tune should have set, on every supported ROM.
         engine.master_tune_pitch_delta = 0;
-        Ok(engine)
+        engine
     }
 
     pub fn display(&mut self) -> &mut Display {
@@ -547,8 +567,7 @@ impl Engine {
         for id in 0..PARTIAL_COUNT {
             self.deactivate_partial(id);
         }
-        self.memory =
-            Memory::power_on(&self.control, &self.layout).expect("the image opened once already");
+        self.memory = (*self.factory_memory).clone();
         self.parts = (0..PART_COUNT).map(Part::new).collect();
         self.polys = (0..PARTIAL_COUNT).map(|_| Poly::new()).collect();
         self.free_polys = (0..PARTIAL_COUNT).rev().collect();
